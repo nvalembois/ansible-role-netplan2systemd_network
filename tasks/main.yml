@@ -1,0 +1,42 @@
+---
+- name: Détecter une configuration netplan
+  ansible.builtin.find:
+    paths:
+      - '/etc/netplan'
+    patterns:
+      - '*.yaml'
+  register: netplan2systemd_network_netplan_config_files
+
+- name: Migrer
+  when: netplan2systemd_network_netplan_config_files.matched > 0
+  block:
+    - name: Détecter la configuration systemd-networkd générée par netplan
+      ansible.builtin.find:
+        paths:
+          - '/run/systemd/network'
+      register: netplan2systemd_network_volatile_networkd_config_files
+    - name: Copier les fichier de configuration volatiles en fichiers de configuration statiques
+      ansible.builtin.copy:
+        remote_src: true
+        src: "{{ item.path }}"
+        dest: "/etc/systemd/network/{{ dst_base_name }}"
+        owner: root
+        group: root
+        mode: u=rw,g=r,o=r
+      loop: "{{ netplan2systemd_network_volatile_networkd_config_files.files }}"
+      vars:
+        src_base_name: "{{ item.path | basename }}"
+        dst_base_name: "{{ src_base_name | regex_replace('-netplan-', '-') }}"
+    - name: Supprimer les fichier de configuration netplan
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: absent
+      loop: "{{ netplan2systemd_network_netplan_config_files.files }}"
+    - name: Désinstaller netplan
+      ansible.builtin.apt:
+        name: "netplan.io"
+        state: "absent"
+        purge: true
+        autoremove: true
+        autoclean: true
+        cache_valid_time: 3600
